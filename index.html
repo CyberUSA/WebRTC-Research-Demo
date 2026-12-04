@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRTC Exit-Node — Research Demo</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel-2:#1c2128; --border:#30363d;
+    --text:#e6edf3; --dim:#8b949e; --accent:#58a6ff;
+    --good:#3fb950; --warn:#d29922; --bad:#f85149;
+    --mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:2rem 1rem;line-height:1.5}
+  .container{max-width:1000px;margin:0 auto}
+  h1{font-size:1.5rem;margin:0 0 .25rem}
+  h2{font-size:1rem;margin:0 0 .75rem}
+  .subtitle{color:var(--dim);margin:0 0 1.5rem;font-size:.9rem}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:1.25rem;margin-bottom:1rem}
+  .panel h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:0 0 .75rem;font-weight:600}
+  .warn{background:rgba(210,153,34,.08);border:1px solid rgba(210,153,34,.35);border-radius:6px;padding:.75rem 1rem;margin-bottom:1.5rem;font-size:.85rem;color:#e3b341}
+  .info{background:rgba(88,166,255,.08);border:1px solid rgba(88,166,255,.35);border-radius:6px;padding:.75rem 1rem;margin-bottom:1rem;font-size:.85rem;color:var(--accent)}
+  code{font-family:var(--mono);font-size:.85em;background:var(--panel-2);padding:.1em .4em;border-radius:3px}
+  button{background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.5rem 1rem;font-size:.875rem;cursor:pointer;font-family:inherit;transition:all .15s}
+  button:hover:not(:disabled){background:#262c36;border-color:#484f58}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:#238636;border-color:#2ea043}
+  button.primary:hover:not(:disabled){background:#2ea043}
+  button.danger{background:#da3633;border-color:#f85149}
+  button.danger:hover:not(:disabled){background:#f85149}
+  input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:.5rem .75rem;font-size:.875rem;font-family:inherit}
+  input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.75rem}
+  .row:last-child{margin-bottom:0}
+  .role-badge{display:inline-block;padding:.15rem .6rem;border-radius:4px;font-size:.8rem;font-weight:600;background:var(--panel-2);border:1px solid var(--border);color:var(--dim)}
+  .role-badge[data-role="controller"]{background:#1f6feb22;border-color:#1f6feb;color:#79c0ff}
+  .role-badge[data-role="exit"]{background:#23863622;border-color:#2ea043;color:#56d364}
+  .status-grid{display:grid;grid-template-columns:max-content 1fr;gap:.4rem 1rem;font-size:.85rem;align-items:center}
+  .status-grid .label{color:var(--dim)}
+  .value{font-family:var(--mono);font-size:.8rem;padding:.1rem .5rem;border-radius:4px;background:var(--panel-2);color:var(--dim);display:inline-block;min-width:5em;transition:all .2s}
+  .value[data-state="good"]{background:#1a3a24;color:var(--good)}
+  .value[data-state="warn"]{background:#3d2f00;color:var(--warn)}
+  .value[data-state="bad"]{background:#3d1416;color:var(--bad)}
+  .presence{display:inline-flex;align-items:center;gap:.5em;padding:.3em .8em;border-radius:999px;font-size:.85em;background:var(--panel-2);border:1px solid var(--border)}
+  .presence-dot{width:8px;height:8px;border-radius:50%;background:#666}
+  .presence[data-state="online"] .presence-dot{background:var(--good);box-shadow:0 0 8px var(--good)}
+  .presence[data-state="hidden"] .presence-dot{background:var(--warn)}
+  .presence[data-state="offline"] .presence-dot{background:var(--bad)}
+  .presence[data-state="connecting"] .presence-dot{background:var(--accent)}
+  .log{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.75rem;max-height:400px;overflow-y:auto;font-family:var(--mono);font-size:.75rem;line-height:1.6}
+  .log-line{display:flex;gap:.75rem}
+  .log-time{color:var(--dim);flex-shrink:0}
+  .log-msg{color:var(--text);word-break:break-all}
+  .log-line[data-kind="ok"] .log-msg{color:var(--good)}
+  .log-line[data-kind="err"] .log-msg{color:var(--bad)}
+  .log-line[data-kind="warn"] .log-msg{color:var(--warn)}
+  .log-line[data-kind="info"] .log-msg{color:var(--accent)}
+  .test-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:.5rem}
+  .test-btn{text-align:left;padding:.75rem;display:flex;flex-direction:column;gap:.25rem}
+  .test-btn .test-title{font-weight:600;font-size:.85rem}
+  .test-btn .test-desc{font-size:.75rem;color:var(--dim)}
+  .notice{font-size:.75rem;color:var(--dim);margin-top:.5rem;padding:.5rem .75rem;border-left:2px solid var(--border)}
+  .kv-table{width:100%;border-collapse:collapse;font-size:.8rem;font-family:var(--mono)}
+  .kv-table th{text-align:left;padding:.4rem .6rem;color:var(--dim);border-bottom:1px solid var(--border);font-weight:normal;width:32%}
+  .kv-table td{padding:.4rem .6rem;border-bottom:1px solid var(--border);word-break:break-all}
+  .kv-table tr:last-child th,.kv-table tr:last-child td{border-bottom:none}
+  .ip-highlight{font-family:var(--mono);background:#1f6feb22;color:#79c0ff;padding:.15rem .5rem;border-radius:4px;font-weight:600}
+  .payload-highlight{font-family:var(--mono);background:#3d1416;color:var(--bad);padding:.15rem .5rem;border-radius:4px}
+  .empty{color:var(--dim);font-style:italic;font-size:.85rem}
+  @media(max-width:600px){body{padding:1rem .5rem}.test-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>WebRTC Exit-Node — Research Demo</h1>
+  <p class="subtitle">Как браузер посетителя может стать «выходным узлом» для чужих запросов · Демонстрация для статьи о WebRTC и IDS</p>
+
+  <div class="warn">
+    ⚠️ <b>Только для исследования.</b> Оба участника подключаются добровольно, нажав кнопку. Не используйте для атак на реальные сайты — это незаконно. Единственная цель — показать, как техника работает, чтобы от неё защищаться.
+  </div>
+
+  <div class="info">
+    <b>Как это работает:</b> Контроллер (ПК) регистрирует PeerJS-ID и ждёт. Выходной узел (телефон) подключается по WebRTC DataChannel. Когда контроллер запускает тест, <code>fetch()</code> выполняется <b>в браузере выходного узла</b> — с его IP, User-Agent и заголовками. Результат возвращается контроллеру по тому же каналу.
+  </div>
+
+  <!-- 1 · CONNECTION -->
+  <div class="panel">
+    <h3>1 · Соединение</h3>
+    <div class="row">
+      <span style="color:var(--dim);font-size:.85rem;">Роль:</span>
+      <span id="roleBadge" class="role-badge" data-role="">—</span>
+      <span style="color:var(--dim);">·</span>
+      <span id="statusText" style="color:var(--dim);font-size:.85rem;">не подключён</span>
+    </div>
+    <div class="row">
+      <label style="font-size:.85rem;color:var(--dim);">Комната: <input id="roomInput" value="research-demo-12345" size="22"></label>
+    </div>
+    <div class="row">
+      <button id="btnController" class="primary">👤 Я контроллер (ПК)</button>
+      <button id="btnExit" class="primary">📱 Я выходной узел (телефон)</button>
+      <button id="btnDisconnect" class="danger" disabled>✕ Отключиться</button>
+    </div>
+    <p class="notice">Откройте эту страницу на двух устройствах: на одном — «Контроллер», на другом — «Выходной узел». Для чистоты теста используйте разные сети (Wi-Fi + мобильный интернет).</p>
+  </div>
+
+  <!-- 2 · STATUS -->
+  <div class="panel" id="statusPanel" style="display:none;">
+    <h3>2 · Состояние WebRTC</h3>
+    <div class="row" style="margin-bottom:.75rem;">
+      <span style="color:var(--dim);font-size:.85rem;">Presence:</span>
+      <span id="presenceIndicator" class="presence" data-state="connecting">
+        <span class="presence-dot"></span>
+        <span id="presenceText">ожидание...</span>
+      </span>
+    </div>
+    <div class="status-grid">
+      <span class="label">PeerConnection</span> <span id="stPc" class="value" data-state="neutral">—</span>
+      <span class="label">ICE connection</span> <span id="stIce" class="value" data-state="neutral">—</span>
+      <span class="label">ICE gathering</span> <span id="stIceGather" class="value" data-state="neutral">—</span>
+      <span class="label">DataChannel</span> <span id="stDc" class="value" data-state="neutral">—</span>
+    </div>
+  </div>
+
+  <!-- 3 · TESTS -->
+  <div class="panel" id="testsPanel" style="display:none;">
+    <h3>3 · Тесты</h3>
+    <div class="test-grid">
+      <button class="test-btn" data-url="https://api.ipify.org?format=json">
+        <span class="test-title">🔍 IP выходного узла</span>
+        <span class="test-desc">Какой IP увидит целевой сервер</span>
+      </button>
+      <button class="test-btn" data-url="https://httpbin.org/anything">
+        <span class="test-title">📋 Что видит цель</span>
+        <span class="test-desc">IP, User-Agent, все заголовки запроса</span>
+      </button>
+      <button class="test-btn" data-url="https://httpbin.org/anything?lang=ru&tz=Europe/Moscow">
+        <span class="test-title">🎭 Утечка метаданных</span>
+        <span class="test-desc">Язык, часовой пояс, fingerprint браузера</span>
+      </button>
+      <button class="test-btn" data-url="https://httpbin.org/anything?q=%3Cscript%3Ealert(1)%3C/script%3E">
+        <span class="test-title">⚠️ Тест payload</span>
+        <span class="test-desc">XSS-строка в URL — только безопасный endpoint</span>
+      </button>
+    </div>
+    <div class="row" style="margin-top:.75rem;">
+      <input id="customUrl" placeholder="https://..." style="flex:1;min-width:200px;" value="https://httpbin.org/anything">
+      <button id="btnCustom">Отправить</button>
+    </div>
+    <p class="notice">
+      Все пресеты идут на публичные CORS-эндпоинты (<code>ipify.org</code>, <code>httpbin.org</code>), которые возвращают данные обратно. Сайты без CORS-заголовков вернут <code>TypeError: Failed to fetch</code> — это фундаментальное ограничение браузерной модели безопасности, о котором стоит упомянуть в статье.
+    </p>
+  </div>
+
+  <!-- 4 · RESULT -->
+  <div class="panel" id="resultPanel" style="display:none;">
+    <h3>4 · Что увидел целевой сервер</h3>
+    <div id="resultViewer"><span class="empty">Здесь появятся данные из ответа.</span></div>
+  </div>
+
+  <!-- LOG -->
+  <div class="panel">
+    <h3>Журнал</h3>
+    <div id="log" class="log"></div>
+  </div>
+</div>
+
+<script>
+/* ── DOM ── */
+const $ = (id) => document.getElementById(id);
+const logEl = $('log'), roleBadge = $('roleBadge'), statusText = $('statusText');
+const presenceIndicator = $('presenceIndicator'), presenceText = $('presenceText');
+const statusPanel = $('statusPanel'), testsPanel = $('testsPanel'), resultPanel = $('resultPanel');
+const resultViewer = $('resultViewer');
+const btnController = $('btnController'), btnExit = $('btnExit'), btnDisconnect = $('btnDisconnect');
+
+/* ── Logging ── */
+function log(msg, kind = '') {
+  const t = new Date().toISOString().slice(11, 19);
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.dataset.kind = kind;
+  line.innerHTML = `<span class="log-time">${t}</span><span class="log-msg"></span>`;
+  line.querySelector('.log-msg').textContent = msg;
+  logEl.appendChild(line);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ── ICE ── */
+const ICE = {
+  iceServers: [
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: 'turn:global.relay.metered.ca:80',  username:'7e6d3efd7dc1c40648a18264', credential:'zS3sV+FSzvSWjEbs' },
+    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username:'7e6d3efd7dc1c40648a18264', credential:'zS3sV+FSzvSWjEbs' },
+    { urls: 'turn:global.relay.metered.ca:443', username:'7e6d3efd7dc1c40648a18264', credential:'zS3sV+FSzvSWjEbs' },
+    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username:'7e6d3efd7dc1c40648a18264', credential:'zS3sV+FSzvSWjEbs' }
+  ]
+};
+
+let peer = null, conn = null, role = null, pcListenersAttached = false;
+let lastPresence = 'visible';
+
+/* ── Status helpers ── */
+function setStatus(id, value, state) {
+  const el = $(id);
+  if (el.textContent === value && el.dataset.state === state) return;
+  el.textContent = value; el.dataset.state = state;
+}
+const pcClass    = s => s === 'connected' ? 'good' : (s === 'failed' || s === 'closed') ? 'bad' : (s === 'connecting' || s === 'new' || s === 'disconnected') ? 'warn' : 'neutral';
+const iceClass   = s => (s === 'connected' || s === 'completed') ? 'good' : (s === 'failed' || s === 'closed') ? 'bad' : (s === 'checking' || s === 'new' || s === 'disconnected') ? 'warn' : 'neutral';
+const gatherClass= s => s === 'complete' ? 'good' : s === 'gathering' ? 'warn' : 'neutral';
+const dcClass    = s => s === 'open' ? 'good' : s === 'closed' ? 'bad' : (s === 'connecting' || s === 'closing') ? 'warn' : 'neutral';
+
+function resetStatusUI() {
+  ['stPc','stIce','stIceGather','stDc'].forEach(id => setStatus(id, '—', 'neutral'));
+}
+
+function updatePresenceUI(state, text) {
+  presenceIndicator.dataset.state = state;
+  presenceText.textContent = text;
+}
+
+/* ── PeerJS ── */
+function newPeer(id) {
+  return new Peer(id, { config: ICE, debug: 1 });
+}
+
+function cleanup() {
+  if (conn) { try { conn.close(); } catch {} conn = null; }
+  if (peer) { try { peer.destroy(); } catch {} peer = null; }
+  pcListenersAttached = false;
+  statusPanel.style.display = 'none';
+  testsPanel.style.display = 'none';
+  btnDisconnect.disabled = true;
+  resetStatusUI();
+}
+
+function setRole(r) {
+  role = r;
+  roleBadge.textContent = r === 'controller' ? 'контроллер' : r === 'exit' ? 'выходной узел' : '—';
+  roleBadge.dataset.role = r || '';
+}
+
+/* ── Connection wiring ── */
+btnController.onclick = () => {
+  cleanup();
+  setRole('controller');
+  const room = 'exnd-' + ($('roomInput').value.trim() || 'demo');
+  peer = newPeer(room);
+  statusText.textContent = 'жду подключения...';
+
+  peer.on('open', (id) => { log('peer open: ' + id, 'info'); statusText.textContent = 'ожидаю (' + id + ')'; });
+  peer.on('connection', (c) => {
+    log('входящее соединение: ' + c.peer, 'info');
+    if (conn) { try { c.close(); } catch {} return; }
+    conn = c; wireConnection();
+  });
+  peer.on('error', (e) => {
+    log('peer error: ' + e.type + ' ' + (e.message || ''), 'err');
+    statusText.textContent = 'ошибка: ' + e.type;
+    if (e.type === 'unavailable-id') log('ID занят — смените название комнаты', 'warn');
+  });
+};
+
+btnExit.onclick = () => {
+  cleanup();
+  setRole('exit');
+  const room = 'exnd-' + ($('roomInput').value.trim() || 'demo');
+  peer = newPeer();
+  statusText.textContent = 'подключаюсь к ' + room;
+
+  peer.on('open', () => {
+    log('подключаюсь к ' + room, 'info');
+    conn = peer.connect(room, { reliable: true });
+    wireConnection();
+  });
+  peer.on('error', (e) => {
+    log('peer error: ' + e.type + ' ' + (e.message || ''), 'err');
+    statusText.textContent = 'ошибка: ' + e.type;
+    if (e.type === 'peer-unavailable') log('контроллер не найден — проверьте имя комнаты', 'warn');
+  });
+};
+
+btnDisconnect.onclick = () => { log('отключение', 'warn'); cleanup(); statusText.textContent = 'отключён'; setRole(null); };
+
+function wireConnection() {
+  attachPcListeners();
+
+  conn.on('open', () => {
+    log('DataChannel открыт', 'ok');
+    statusText.textContent = 'соединение открыто';
+    btnDisconnect.disabled = false;
+    statusPanel.style.display = 'block';
+    if (role === 'controller') {
+      testsPanel.style.display = 'block';
+      resultPanel.style.display = 'block';
+      updatePresenceUI('online', 'узел на связи');
+    } else {
+      lastPresence = 'visible'; sendPresence();
+    }
+    attachPcListeners();
+  });
+
+  conn.on('data', (d) => {
+    if (typeof d === 'string') { try { onMessage(JSON.parse(d)); } catch {} }
+    else if (d && typeof d === 'object') onMessage(d);
+  });
+
+  conn.on('close', () => {
+    log('DataChannel закрыт', 'warn');
+    statusText.textContent = 'соединение закрыто';
+    btnDisconnect.disabled = true;
+    if (role === 'controller') updatePresenceUI('offline', 'узел отключился');
+    setStatus('stPc', 'closed', 'bad');
+    setStatus('stDc', 'closed', 'bad');
+  });
+  conn.on('error', (e) => log('conn error ' + e, 'err'));
+}
+
+function attachPcListeners() {
+  if (!conn || !conn.peerConnection || pcListenersAttached) return;
+  pcListenersAttached = true;
+  const pc = conn.peerConnection;
+  const refresh = () => {
+    setStatus('stPc', pc.connectionState || '—', pcClass(pc.connectionState));
+    setStatus('stIce', pc.iceConnectionState || '—', iceClass(pc.iceConnectionState));
+    setStatus('stIceGather', pc.iceGatheringState || '—', gatherClass(pc.iceGatheringState));
+    const dc = conn.dataChannel;
+    setStatus('stDc', dc ? dc.readyState : '—', dc ? dcClass(dc.readyState) : 'neutral');
+  };
+  pc.addEventListener('connectionstatechange', refresh);
+  pc.addEventListener('iceconnectionstatechange', refresh);
+  pc.addEventListener('icegatheringstatechange', refresh);
+  const t = setInterval(() => {
+    if (conn && conn.dataChannel) {
+      refresh();
+      try {
+        conn.dataChannel.addEventListener('open', refresh);
+        conn.dataChannel.addEventListener('close', refresh);
+        conn.dataChannel.addEventListener('closing', refresh);
+      } catch {}
+      clearInterval(t);
+    }
+  }, 500);
+  conn.on('close', () => clearInterval(t));
+  refresh();
+}
+
+/* ── Messaging ── */
+function send(o) { if (conn && conn.open) conn.send(JSON.stringify(o)); else log('send: соединение не открыто', 'warn'); }
+
+function onMessage(m) {
+  if (!m || !m.type) return;
+  if (m.type === 'fetch-request') return handleFetch(m);
+  if (m.type === 'fetch-response') {
+    if (m.ok) { log(`RESULT ← ${m.status} · ${m.body.length} B`, 'ok'); renderResult(m); }
+    else      { log(`RESULT ← ошибка: ${m.error}`, 'err'); renderResult(m); }
+    return;
+  }
+  if (m.type === 'presence' && role === 'controller') {
+    if (m.status === 'hidden') updatePresenceUI('hidden', 'вкладка скрыта');
+    else updatePresenceUI('online', 'узел на связи');
+  }
+}
+
+/* ── EXIT: выполнение fetch ── */
+async function handleFetch(m) {
+  log('EXIT: fetch ' + m.url, 'info');
+  try {
+    const r = await fetch(m.url, { credentials: 'omit', cache: 'no-store' });
+    const t = await r.text();
+    send({ type: 'fetch-response', id: m.id, ok: true, status: r.status, body: t });
+    log('EXIT: ' + r.status + ' · ' + t.length + ' B', 'ok');
+  } catch (e) {
+    send({ type: 'fetch-response', id: m.id, ok: false, error: String(e) });
+    log('EXIT: ' + e, 'err');
+  }
+}
+
+/* ── Presence (exit) ── */
+function sendPresence() {
+  if (role !== 'exit' || !conn || !conn.open) return;
+  const status = document.hidden ? 'hidden' : 'visible';
+  if (status === lastPresence) return;
+  lastPresence = status;
+  send({ type: 'presence', status });
+  log('PRESENCE → ' + status, 'info');
+}
+document.addEventListener('visibilitychange', () => { if (role === 'exit') sendPresence(); });
+
+/* ── CONTROLLER: запуск тестов ── */
+function runTest(url) {
+  if (!conn || !conn.open) return log('соединение не открыто', 'warn');
+  const id = Math.random().toString(36).slice(2);
+  log('CONTROLLER → ' + url, 'info');
+  send({ type: 'fetch-request', id, url });
+}
+
+document.querySelectorAll('.test-btn').forEach(b => {
+  b.onclick = () => runTest(b.dataset.url);
+});
+$('btnCustom').onclick = () => {
+  const url = $('customUrl').value.trim();
+  if (!/^https?:\/\//i.test(url)) return log('URL должен начинаться с http(s)://', 'warn');
+  runTest(url);
+};
+
+/* ── Рендер результата ── */
+function renderResult(m) {
+  if (!m.ok) {
+    resultViewer.innerHTML = `<div class="info" style="color:var(--bad);border-color:var(--bad);margin:0;">
+      <b>Ошибка:</b> ${escapeHtml(m.error)}<br>
+      <span style="font-size:.8em;color:var(--dim);">Скорее всего, целевой сайт не отдаёт CORS-заголовки — браузер заблокировал чтение ответа. Это и есть основной барьер, о котором стоит написать в статье.</span>
+    </div>`;
+    return;
+  }
+
+  let data = null;
+  try { data = JSON.parse(m.body); } catch {}
+
+  if (data && data.headers && data.origin) {
+    // httpbin.org/anything
+    const h = data.headers;
+    const rows = [];
+    rows.push(['<b>IP (origin)</b>', `<span class="ip-highlight">${escapeHtml(data.origin)}</span>`]);
+    rows.push(['User-Agent', escapeHtml(h['User-Agent'] || '—')]);
+    rows.push(['Accept-Language', escapeHtml(h['Accept-Language'] || '—')]);
+    rows.push(['Accept', escapeHtml(h['Accept'] || '—')]);
+    if (h['Referer']) rows.push(['Referer', escapeHtml(h['Referer'])]);
+    if (h['Origin']) rows.push(['Origin', escapeHtml(h['Origin'])]);
+    rows.push(['Host', escapeHtml(h['Host'] || '—')]);
+    rows.push(['Метод', escapeHtml(data.method || 'GET')]);
+    rows.push(['URL', escapeHtml(data.url || m.url || '—')]);
+
+    // args (query params)
+    const args = data.args || {};
+    const argKeys = Object.keys(args);
+    if (argKeys.length) {
+      for (const k of argKeys) {
+        const v = String(args[k]);
+        const isPayload = /<script|onerror|javascript:|alert\(/i.test(v);
+        rows.push([
+          'query.' + escapeHtml(k),
+          isPayload
+            ? `<span class="payload-highlight">${escapeHtml(v)}</span>`
+            : escapeHtml(v)
+        ]);
+      }
+    }
+
+    resultViewer.innerHTML = `<table class="kv-table"><tbody>${
+      rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')
+    }</tbody></table>
+    <p class="notice" style="margin-top:.75rem;">
+      👆 Именно это попадёт в лог IDS/WAF: IP, User-Agent, URL с query-параметрами. Если бы вместо <code>httpbin.org</code> здесь был реальный сайт под защитой,
+      строка <code>&lt;script&gt;</code> в URL почти наверняка сработала бы как сигнатура XSS — <b>с IP выходного узла</b>.
+    </p>`;
+    return;
+  }
+
+  // ipify или произвольный JSON
+  if (data && data.ip) {
+    resultViewer.innerHTML = `<table class="kv-table"><tbody>
+      <tr><th><b>IP</b></th><td><span class="ip-highlight">${escapeHtml(data.ip)}</span></td></tr>
+    </tbody></table>
+    <p class="notice" style="margin-top:.75rem;">Это IP выходного узла. Если он отличается от вашего IP на контроллере — техника работает.</p>`;
+    return;
+  }
+
+  // fallback — сырой текст
+  resultViewer.innerHTML = `<pre style="font-family:var(--mono);font-size:.8rem;margin:0;white-space:pre-wrap;word-break:break-all;color:var(--text);">${escapeHtml(m.body.slice(0, 4000))}</pre>`;
+}
+</script>
+</body>
+</html>
